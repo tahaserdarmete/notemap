@@ -1,34 +1,48 @@
-# Resolve react_native_pods.rb with node to allow for hoisting
-require Pod::Executable.execute_command('node', ['-p',
-  'require.resolve(
-    "react-native/scripts/react_native_pods.rb",
-    {paths: [process.argv[1]]},
-  )', __dir__]).strip
+# 1. Node.js ve React Native script bağlantısı
+require_relative '../node_modules/react-native/scripts/react_native_pods'
 
-platform :ios, min_ios_version_supported
+# iOS sürümünü 15.1 yapıyoruz (Yeni mimari uyumluluğu için)
+platform :ios, '15.1'
 prepare_react_native_project!
 
-linkage = ENV['USE_FRAMEWORKS']
-if linkage != nil
-  Pod::UI.puts "Configuring Pod with #{linkage}ally linked Frameworks".green
-  use_frameworks! :linkage => linkage.to_sym
-end
+# Firebase için statik framework olarak derleme ayarı (use_modular_headers yerine önerilen)
+$RNFirebaseAsStaticFramework = true
 
 target 'noteMap' do
+  use_frameworks! :linkage => :static
   config = use_native_modules!
 
   use_react_native!(
     :path => config[:reactNativePath],
-    # An absolute path to your application root.
     :app_path => "#{Pod::Config.instance.installation_root}/.."
   )
+end
 
-  post_install do |installer|
-    react_native_post_install(
-      installer,
-      config[:reactNativePath],
-      :mac_catalyst_enabled => false,
-      # :ccache_enabled => true
-    )
+# 3. Tüm Hata Çözümlerini İçeren Post-Install Bloğu
+post_install do |installer|
+  # React Native standart post-install işlemleri
+  react_native_post_install(installer)
+  
+  installer.pods_project.targets.each do |target|
+    
+    # ÇÖZÜM A: Tüm paketlerin iOS sürümünü 15.1'e eşitle
+    target.build_configurations.each do |config|
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.1'
+    end
+
+    # ÇÖZÜM C: FMT kütüphanesi C++20 "constexpr" hatası çözümü
+    if target.name == 'fmt'
+      target.build_configurations.each do |config|
+        config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= ['$(inherited)']
+        config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] << 'FMT_CONSTEXPR_CPP20=0'
+        config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'gnu++17'
+      end
+    end
+
+    # ÇÖZÜM D: Standart dışı Header uyarılarını engelleme
+    target.build_configurations.each do |config|
+      config.build_settings['CLANG_ALLOW_NON_MODULAR_INCLUDES_IN_FRAMEWORK_MODULES'] = 'YES'
+    end
+    
   end
 end
